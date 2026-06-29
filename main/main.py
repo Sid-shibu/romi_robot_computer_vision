@@ -1,13 +1,13 @@
 import cv2 as cv
 import numpy as np
-
+import time 
 class ObjectOrientationDetector:
     def __init__(self,source=0):
         self.cap=cv.VideoCapture(source,cv.CAP_DSHOW)
         if not self.cap.isOpened():
             raise ValueError("Error: Cannot access camera or video source")
         self.saliency=cv.saliency.StaticSaliencySpectralResidual_create()
-    
+        self.prev_time = time.time()
     def run(self):
         while True:
             ret,frame=self.cap.read()
@@ -17,10 +17,21 @@ class ObjectOrientationDetector:
             mask = self.segment(frame)
             contours = self.find_contours(mask)
             output=frame.copy()
+            curr_time = time.time()
+            fps = 1 / (curr_time - self.prev_time)
+            self.prev_time = curr_time
+            cv.putText(output, f"FPS: {fps:.1f}", (20, 30),
+           cv.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+
+            cv.putText(output, "Object Orientation Detector", (20, 90),
+                    cv.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,255), 2)
+
+            cv.putText(output, "Mode: Hybrid CV", (20, 120),
+                    cv.FONT_HERSHEY_SIMPLEX, 0.7, (255,255,255), 2)
             if contours:
                 contour = max(contours, key=cv.contourArea)
 
-                angle, box = self.get_orientation(contour)
+                angle, box, confidence = self.get_orientation(contour)
                 cv.drawContours(output, [box], 0, (0,255,0), 2)
 
                 print(f"Angle:{angle:.2f}")
@@ -32,8 +43,16 @@ class ObjectOrientationDetector:
                     self.draw_axis(output, center, angle)
                     cv.putText(output, f"{angle:.1f}deg",
                    (cx-45, cy),
-                   cv.FONT_HERSHEY_SIMPLEX,
+                    cv.FONT_HERSHEY_SIMPLEX,
                    0.7, (0,255,0), 2)
+                    cv.putText(
+                        output,
+                        f"Conf: {confidence:.1f}%",
+                        (20, 60),
+                        cv.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (0, 255, 255),
+                        2)       
             cv.imshow("Detection",output)
             cv.imshow("Mask",mask)
             cv.imshow("Original",frame)
@@ -89,7 +108,9 @@ class ObjectOrientationDetector:
         filtered=[]
         for contour in contours:
             area = cv.contourArea(contour)
-            if area>5000:
+            x, y, w, h = cv.boundingRect(contour) 
+            aspect_ratio = w / (h+1e-5)
+            if area > 5000 and 0.2 < aspect_ratio < 5:
                 filtered.append(contour)
         return filtered 
     
@@ -122,7 +143,8 @@ class ObjectOrientationDetector:
             final_angle=(rect_angle+pca_angle)/2
         else:
             final_angle=pca_angle
-        return final_angle,box
+        confidence=max(0,100-difference*1.5)
+        return final_angle,box,confidence
     
     def get_contour_center(self,contour):
         M=cv.moments(contour)
